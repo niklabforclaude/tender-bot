@@ -1,7 +1,11 @@
+import logging
 import requests
 from bs4 import BeautifulSoup
 from dataclasses import dataclass
 from typing import List, Optional
+from urllib.parse import urlparse, parse_qs
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class TenderCriteria:
@@ -20,7 +24,7 @@ HEADERS = {
     "Accept-Language": "ru-RU,ru;q=0.9",
 }
 
-def search_tenders(criteria: TenderCriteria, max_results: int = 20) -> List[dict]:
+def search_tenders(criteria: TenderCriteria) -> List[dict]:
     params = {
         "searchString": criteria.query,
         "morphologyMode": "false",
@@ -52,7 +56,7 @@ def search_tenders(criteria: TenderCriteria, max_results: int = 20) -> List[dict
         resp = requests.get(BASE_URL, params=params, headers=HEADERS, timeout=30)
         resp.raise_for_status()
     except requests.RequestException as e:
-        print(f"ЕИС error: {e}")
+        logger.error("ЕИС error: %s", e)
         return []
 
     return _parse_results(resp.text)
@@ -76,12 +80,15 @@ def _parse_results(html: str) -> List[dict]:
                 continue
 
             href = link_el.get("href", "")
-            # href is a full URL; extract regNumber param as ID
+
+            # Extract ID from URL query params using urlparse
             tender_id = ""
-            if "regNumber=" in href:
-                tender_id = href.split("regNumber=")[-1].split("&")[0]
-            elif "id=" in href:
-                tender_id = href.split("id=")[-1].split("&")[0]
+            parsed = urlparse(href)
+            qs = parse_qs(parsed.query)
+            if "regNumber" in qs:
+                tender_id = qs["regNumber"][0]
+            elif "id" in qs:
+                tender_id = qs["id"][0]
 
             # Build full URL: href may already be absolute or relative
             if href.startswith("http"):
@@ -100,7 +107,8 @@ def _parse_results(html: str) -> List[dict]:
                 "deadline": deadline,
                 "url": url,
             })
-        except Exception:
+        except Exception as e:
+            logger.debug("Parse error: %s", e)
             continue
 
     return tenders
