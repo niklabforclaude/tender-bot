@@ -69,3 +69,20 @@ def test_tender_has_required_fields():
         assert "name" in t
         assert "price" in t
         assert "url" in t
+
+# ---------------------------------------------------------------------------
+# Downloader tests
+# ---------------------------------------------------------------------------
+
+from tender.downloader import download_document, detect_format
+
+@pytest.mark.integration
+def test_download_returns_bytes_or_none():
+    result = download_document("https://httpbin.org/bytes/16")
+    assert result is None or isinstance(result, bytes)
+
+def test_detect_pdf():
+    assert detect_format(b"%PDF-1.4 content") == "pdf"
+
+def test_detect_docx():
+    assert detect_format(b"PK\x03\x04 content") == "docx"
