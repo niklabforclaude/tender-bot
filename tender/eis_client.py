@@ -1,0 +1,106 @@
+import requests
+from bs4 import BeautifulSoup
+from dataclasses import dataclass
+from typing import List, Optional
+
+@dataclass
+class TenderCriteria:
+    query: str
+    price_from: Optional[int] = None
+    price_to: Optional[int] = None
+    submission_deadline: Optional[str] = None  # формат DD.MM.YYYY
+    fz44: bool = True
+    fz223: bool = False
+    require_advance: bool = False       # фильтр: только с авансом
+    require_staged_payment: bool = False  # фильтр: поэтапная оплата
+
+BASE_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+    "Accept-Language": "ru-RU,ru;q=0.9",
+}
+
+def search_tenders(criteria: TenderCriteria, max_results: int = 20) -> List[dict]:
+    params = {
+        "searchString": criteria.query,
+        "morphologyMode": "false",
+        "pageNumber": "1",
+        "sortDirection": "false",
+        "recordsPerPage": "_20",
+        "showLotsInfoHidden": "false",
+    }
+    if criteria.fz44:
+        params["fz44"] = "on"
+    if criteria.fz223:
+        params["fz223"] = "on"
+    if criteria.price_from:
+        params["priceFrom"] = str(criteria.price_from)
+    if criteria.price_to:
+        params["priceTo"] = str(criteria.price_to)
+    if criteria.submission_deadline:
+        params["submissionCloseDateTo"] = criteria.submission_deadline
+    # Добавляем ключевые слова в запрос если нужны аванс/поэтапная оплата
+    extra_keywords = []
+    if criteria.require_advance:
+        extra_keywords.append("аванс")
+    if criteria.require_staged_payment:
+        extra_keywords.append("поэтапн")
+    if extra_keywords:
+        params["searchString"] = criteria.query + " " + " ".join(extra_keywords)
+
+    try:
+        resp = requests.get(BASE_URL, params=params, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"ЕИС error: {e}")
+        return []
+
+    return _parse_results(resp.text)
+
+def _parse_results(html: str) -> List[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    tenders = []
+
+    for card in soup.select(".search-registry-entry-block"):
+        try:
+            link_el = card.select_one(".registry-entry__header-mid__number a")
+            # Tender subject is in the first .registry-entry__body-value (Объект закупки)
+            name_el = card.select_one(".registry-entry__body-value")
+            price_el = card.select_one(".price-block__value")
+
+            # Deadline is the last .data-block__value (after "Окончание подачи заявок")
+            date_els = card.select(".data-block__value")
+            deadline = date_els[-1].text.strip() if date_els else ""
+
+            if not link_el:
+                continue
+
+            href = link_el.get("href", "")
+            # href is a full URL; extract regNumber param as ID
+            tender_id = ""
+            if "regNumber=" in href:
+                tender_id = href.split("regNumber=")[-1].split("&")[0]
+            elif "id=" in href:
+                tender_id = href.split("id=")[-1].split("&")[0]
+
+            # Build full URL: href may already be absolute or relative
+            if href.startswith("http"):
+                url = href
+            elif href.startswith("/"):
+                url = f"https://zakupki.gov.ru{href}"
+            else:
+                url = href
+
+            name = name_el.text.strip() if name_el else link_el.text.strip()
+
+            tenders.append({
+                "id": tender_id,
+                "name": name,
+                "price": price_el.text.strip() if price_el else "Не указана",
+                "deadline": deadline,
+                "url": url,
+            })
+        except Exception:
+            continue
+
+    return tenders
