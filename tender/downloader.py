@@ -1,7 +1,8 @@
 import logging
 import requests
-from typing import Optional
+from typing import List, Optional
 from urllib.parse import urlparse
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,27 @@ def download_document(url: str, timeout: int = 60) -> Optional[bytes]:
     except requests.RequestException as e:
         logger.error("Download error for %s: %s", url, e)
         return None
+
+def get_document_urls(tender_url: str) -> List[str]:
+    docs_url = tender_url.replace("common-info.html", "documents.html")
+    if docs_url == tender_url:
+        return []
+    try:
+        resp = requests.get(docs_url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        urls = []
+        for a in soup.select("a[href]"):
+            href = a.get("href", "")
+            if any(href.lower().endswith(ext) for ext in [".pdf", ".doc", ".docx"]):
+                if href.startswith("http"):
+                    urls.append(href)
+                elif href.startswith("/"):
+                    urls.append(f"https://zakupki.gov.ru{href}")
+        return urls
+    except requests.RequestException as e:
+        logger.error("Documents page error for %s: %s", tender_url, e)
+        return []
 
 def detect_format(content: bytes) -> str:
     if content[:4] == b"%PDF":

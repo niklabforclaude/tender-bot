@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import Optional
+from typing import List, Optional
 from aiogram import Router
 from aiogram.filters import CommandStart
 from aiogram.types import Message
@@ -8,7 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from tender.eis_client import search_tenders, TenderCriteria
-from tender.downloader import download_document, detect_format
+from tender.downloader import download_document, detect_format, get_document_urls
 from tender.parser import extract_text
 from analysis.analyzer import analyze_tender
 
@@ -35,6 +35,12 @@ async def handle_criteria(message: Message, state: FSMContext):
     await message.answer("Ищу тендеры, подожди...")
     criteria = _parse_criteria(message.text or "")
     tenders = search_tenders(criteria)
+
+    if criteria.exclude_keywords:
+        tenders = [
+            t for t in tenders
+            if not any(kw in t["name"].lower() for kw in criteria.exclude_keywords)
+        ]
 
     if not tenders:
         await message.answer("Тендеры не найдены. Попробуй изменить критерии.")
@@ -72,7 +78,12 @@ async def handle_report_request(message: Message, state: FSMContext):
     tender = tenders[idx]
     await message.answer(f"Анализирую тендер №{idx + 1}...")
 
-    doc_bytes = download_document(tender["url"]) if tender.get("url") else None
+    doc_bytes = None
+    if tender.get("url"):
+        for doc_url in get_document_urls(tender["url"])[:3]:
+            doc_bytes = download_document(doc_url)
+            if doc_bytes:
+                break
     doc_text = ""
     if doc_bytes:
         doc_text = extract_text(doc_bytes, detect_format(doc_bytes))
@@ -81,8 +92,20 @@ async def handle_report_request(message: Message, state: FSMContext):
     await message.answer(_format_report(tender, result), parse_mode="Markdown")
 
 def _parse_criteria(text: str) -> TenderCriteria:
+    lower = text.lower()
+
+    # Извлекаем слова-исключения: "не X", "исключить X", "без X", "кроме X"
+    exclude_keywords: List[str] = []
+    exclude_pattern = r"(?:не|исключ(?:ить|ая)|без|кроме)\s+([а-яёa-z]+(?:\s+[а-яёa-z]+)?)"
+    clean = lower
+    for m in re.finditer(exclude_pattern, lower):
+        exclude_keywords.append(m.group(1).strip())
+    # Убираем конструкции исключения из поискового запроса
+    clean = re.sub(exclude_pattern, "", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+
     price_from, price_to = None, None
-    price_match = re.search(r"(\d+)\s*[-–—]\s*(\d+)\s*млн", text)
+    price_match = re.search(r"(\d+)\s*[-–—]\s*(\d+)\s*млн", clean)
     if price_match:
         price_from = int(price_match.group(1)) * 1_000_000
         price_to = int(price_match.group(2)) * 1_000_000
@@ -93,22 +116,23 @@ def _parse_criteria(text: str) -> TenderCriteria:
         "сентября": "09", "октября": "10", "ноября": "11", "декабря": "12",
     }
     deadline: Optional[str] = None
-    dm = re.search(r"до\s+(\d{1,2})\s+(" + "|".join(months_map.keys()) + ")", text)
+    dm = re.search(r"до\s+(\d{1,2})\s+(" + "|".join(months_map.keys()) + ")", clean)
     if dm:
         deadline = f"{dm.group(1).zfill(2)}.{months_map[dm.group(2)]}.2026"
 
-    require_advance = any(kw in text for kw in ["аванс", "авансирован"])
-    require_staged = any(kw in text for kw in ["поэтапн", "этапами", "поэтапная оплата"])
+    require_advance = any(kw in clean for kw in ["аванс", "авансирован"])
+    require_staged = any(kw in clean for kw in ["поэтапн", "этапами", "поэтапная оплата"])
 
     return TenderCriteria(
-        query=text[:150],
+        query=clean[:150],
         price_from=price_from,
         price_to=price_to,
         submission_deadline=deadline,
         fz44=True,
-        fz223="223" in text,
+        fz223="223" in clean,
         require_advance=require_advance,
         require_staged_payment=require_staged,
+        exclude_keywords=exclude_keywords,
     )
 
 def _format_report(tender: dict, analysis: dict) -> str:
