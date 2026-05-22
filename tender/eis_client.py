@@ -1,7 +1,7 @@
 import logging
 import requests
 from bs4 import BeautifulSoup
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional
 from urllib.parse import urlparse, parse_qs
 
@@ -15,8 +15,9 @@ class TenderCriteria:
     submission_deadline: Optional[str] = None  # формат DD.MM.YYYY
     fz44: bool = True
     fz223: bool = False
-    require_advance: bool = False       # фильтр: только с авансом
-    require_staged_payment: bool = False  # фильтр: поэтапная оплата
+    require_advance: bool = False
+    require_staged_payment: bool = False
+    exclude_keywords: List[str] = field(default_factory=list)
 
 BASE_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html"
 HEADERS = {

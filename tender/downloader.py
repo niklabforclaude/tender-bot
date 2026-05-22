@@ -31,7 +31,12 @@ def get_document_urls(tender_url: str) -> List[str]:
         urls = []
         for a in soup.select("a[href]"):
             href = a.get("href", "")
-            if any(href.lower().endswith(ext) for ext in [".pdf", ".doc", ".docx"]):
+            if not href:
+                continue
+            href_lower = href.lower()
+            if (any(href_lower.endswith(ext) for ext in [".pdf", ".doc", ".docx"])
+                    or "file-download" in href_lower
+                    or "filedownload" in href_lower):
                 if href.startswith("http"):
                     urls.append(href)
                 elif href.startswith("/"):

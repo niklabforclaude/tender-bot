@@ -37,10 +37,14 @@ async def handle_criteria(message: Message, state: FSMContext):
     tenders = search_tenders(criteria)
 
     if criteria.exclude_keywords:
-        tenders = [
-            t for t in tenders
-            if not any(kw in t["name"].lower() for kw in criteria.exclude_keywords)
-        ]
+        def _matches_exclude(name: str, keywords: List[str]) -> bool:
+            name_lower = name.lower()
+            for kw in keywords:
+                stem = kw[:-2] if len(kw) > 5 else kw
+                if stem in name_lower:
+                    return True
+            return False
+        tenders = [t for t in tenders if not _matches_exclude(t["name"], criteria.exclude_keywords)]
 
     if not tenders:
         await message.answer("Тендеры не найдены. Попробуй изменить критерии.")
