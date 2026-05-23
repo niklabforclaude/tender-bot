@@ -95,9 +95,10 @@ async def handle_report_request(message: Message, state: FSMContext):
     doc_text = ""
     if tender.get("url"):
         for doc_url in get_document_urls(tender["url"])[:5]:
-            doc_bytes = download_document(doc_url)
-            if doc_bytes:
-                doc_text = extract_text(doc_bytes, detect_format(doc_bytes))
+            result = download_document(doc_url)
+            if result:
+                doc_bytes, filename = result
+                doc_text = extract_text(doc_bytes, detect_format(doc_bytes, filename))
                 if doc_text.strip():
                     break
 
