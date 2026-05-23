@@ -46,6 +46,8 @@ async def handle_criteria(message: Message, state: FSMContext):
             return False
         tenders = [t for t in tenders if not _matches_exclude(t["name"], criteria.exclude_keywords)]
 
+    tenders = _filter_active(tenders)
+
     if not tenders:
         await message.answer("Тендеры не найдены. Попробуй изменить критерии.")
         return
@@ -53,8 +55,9 @@ async def handle_criteria(message: Message, state: FSMContext):
     await state.update_data(tenders=tenders)
     await state.set_state(TenderStates.showing_results)
 
-    lines = [f"Найдено {len(tenders)} тендеров:\n"]
-    for i, t in enumerate(tenders[:10], 1):
+    shown = tenders[:10]
+    lines = [f"Найдено {len(tenders)} актуальных тендеров, показываю первые {len(shown)}:\n"]
+    for i, t in enumerate(shown, 1):
         name = t["name"][:80] + ("..." if len(t["name"]) > 80 else "")
         lines.append(f"{i}. {name}\n   💰 {t['price']}  📅 {t['deadline']}\n")
     lines.append("Напиши «отчёт N» для анализа нужного тендера.")
@@ -94,6 +97,24 @@ async def handle_report_request(message: Message, state: FSMContext):
 
     result = analyze_tender(tender["name"], doc_text)
     await message.answer(_format_report(tender, result), parse_mode="Markdown")
+
+def _filter_active(tenders: List[dict]) -> List[dict]:
+    from datetime import date
+    today = date.today()
+    result = []
+    for t in tenders:
+        dl = t.get("deadline", "")
+        try:
+            parts = dl.strip().split(".")
+            if len(parts) == 3:
+                d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
+                if date(y, m, d) >= today:
+                    result.append(t)
+                continue
+        except (ValueError, IndexError):
+            pass
+        result.append(t)
+    return result
 
 def _parse_criteria(text: str) -> TenderCriteria:
     lower = text.lower()
