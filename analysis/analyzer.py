@@ -1,8 +1,9 @@
-import os
 import json
 import logging
 import anthropic
 from typing import Dict, Any
+
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ def analyze_tender(tender_name: str, document_text: str) -> Dict[str, Any]:
     if not document_text.strip():
         return dict(_DEFAULT)
 
-    client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     user_msg = f"Тендер: {tender_name}\n\nДокументация:\n{document_text[:15000]}"
 
     try:
