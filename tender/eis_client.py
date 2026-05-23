@@ -2,6 +2,7 @@ import logging
 import requests
 from bs4 import BeautifulSoup
 from dataclasses import dataclass, field
+from datetime import date
 from typing import List, Optional
 from urllib.parse import urlparse, parse_qs
 
@@ -42,6 +43,7 @@ def search_tenders(criteria: TenderCriteria) -> List[dict]:
         params["priceFrom"] = str(criteria.price_from)
     if criteria.price_to:
         params["priceTo"] = str(criteria.price_to)
+    params["submissionCloseDateFrom"] = date.today().strftime("%d.%m.%Y")
     if criteria.submission_deadline:
         params["submissionCloseDateTo"] = criteria.submission_deadline
     # Добавляем ключевые слова в запрос если нужны аванс/поэтапная оплата
