@@ -43,8 +43,12 @@ def analyze_tender(tender_name: str, document_text: str) -> Dict[str, Any]:
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_msg}],
         )
-        raw = resp.content[0].text
-        return json.loads(raw)
+        raw = resp.content[0].text.strip()
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+        return json.loads(raw.strip())
     except json.JSONDecodeError:
         logger.warning("Claude returned non-JSON response")
         return {"summary": resp.content[0].text, "score": 0, "risks": [], "requirements": [], "financial": {}}
