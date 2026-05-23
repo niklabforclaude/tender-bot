@@ -19,6 +19,7 @@ class TenderCriteria:
     require_advance: bool = False
     require_staged_payment: bool = False
     exclude_keywords: List[str] = field(default_factory=list)
+    regions: List[str] = field(default_factory=list)
 
 BASE_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html"
 HEADERS = {
@@ -46,12 +47,13 @@ def search_tenders(criteria: TenderCriteria) -> List[dict]:
     params["submissionCloseDateFrom"] = date.today().strftime("%d.%m.%Y")
     if criteria.submission_deadline:
         params["submissionCloseDateTo"] = criteria.submission_deadline
-    # Добавляем ключевые слова в запрос если нужны аванс/поэтапная оплата
     extra_keywords = []
     if criteria.require_advance:
         extra_keywords.append("аванс")
     if criteria.require_staged_payment:
         extra_keywords.append("поэтапн")
+    if criteria.regions:
+        extra_keywords.extend(criteria.regions)
     if extra_keywords:
         params["searchString"] = criteria.query + " " + " ".join(extra_keywords)
 

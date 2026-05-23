@@ -25,9 +25,8 @@ async def cmd_start(message: Message, state: FSMContext):
     await message.answer(
         "Привет! Я анализирую тендеры из ЕИС.\n\n"
         "Опиши что ищешь. Например:\n"
-        "«Строительство производственного здания, бюджет 50-200 млн, "
-        "СРО на строительство, срок подачи до 30 июня»\n\n"
-        "Когда найду тендеры, напиши «отчёт 1» (номер из списка) для анализа."
+        "«Строительство здания по Москве, бюджет от 50 до 200 млн, срок подачи до 30 июня»\n\n"
+        "Когда найду тендеры, просто напиши номер из списка — и получишь полный анализ."
     )
 
 @router.message(TenderStates.waiting_criteria)
@@ -60,16 +59,17 @@ async def handle_criteria(message: Message, state: FSMContext):
     for i, t in enumerate(shown, 1):
         name = t["name"][:80] + ("..." if len(t["name"]) > 80 else "")
         lines.append(f"{i}. {name}\n   💰 {t['price']}  📅 {t['deadline']}\n")
-    lines.append("Напиши «отчёт N» для анализа нужного тендера.")
+    lines.append("Напиши номер тендера для анализа.")
     await message.answer("\n".join(lines))
 
 @router.message(TenderStates.showing_results)
 async def handle_report_request(message: Message, state: FSMContext):
-    text = (message.text or "").lower().strip()
+    text = (message.text or "").strip()
     report_keywords = ["отчёт", "отчет", "анализ", "риски", "покажи", "итог"]
+    is_plain_number = bool(re.fullmatch(r"\d+", text))
 
-    if not any(kw in text for kw in report_keywords):
-        await message.answer("Напиши «отчёт N» (например «отчёт 2») или начни новый поиск через /start.")
+    if not is_plain_number and not any(kw in text.lower() for kw in report_keywords):
+        await message.answer("Напиши номер тендера (например «3») или начни новый поиск через /start.")
         return
 
     data = await state.get_data()
@@ -115,24 +115,80 @@ def _filter_active(tenders: List[dict]) -> List[dict]:
         result.append(t)
     return result
 
+_REGION_STEMS = [
+    (["москов", "подмосков"], "Московская область"),
+    (["москв"], "Москва"),
+    (["петербург", "питер", "спб"], "Санкт-Петербург"),
+    (["калининград"], "Калининград"),
+    (["екатеринбург"], "Екатеринбург"),
+    (["новосибирск"], "Новосибирск"),
+    (["краснодар"], "Краснодар"),
+    (["казан"], "Казань"),
+    (["нижн"], "Нижний Новгород"),
+    (["самар"], "Самара"),
+    (["ростов"], "Ростов-на-Дону"),
+    (["уф"], "Уфа"),
+    (["омск"], "Омск"),
+    (["красноярск"], "Красноярск"),
+    (["воронеж"], "Воронеж"),
+]
+
 def _parse_criteria(text: str) -> TenderCriteria:
     lower = text.lower()
 
-    # Извлекаем слова-исключения: "не X", "исключить X", "без X", "кроме X"
+    # Исключения: "не X", "исключить X", "без X", "кроме X"
     exclude_keywords: List[str] = []
     exclude_pattern = r"(?:не|исключ(?:ить|ая)|без|кроме)\s+([а-яёa-z]+(?:\s+[а-яёa-z]+)?)"
     clean = lower
     for m in re.finditer(exclude_pattern, lower):
         exclude_keywords.append(m.group(1).strip())
-    # Убираем конструкции исключения из поискового запроса
     clean = re.sub(exclude_pattern, "", clean)
     clean = re.sub(r"\s+", " ", clean).strip()
 
+    # Гео: "по Москве", "в Калининграде", "Московская область"
+    regions: List[str] = []
+    for stems, region_name in _REGION_STEMS:
+        if any(stem in clean for stem in stems):
+            regions.append(region_name)
+
+    # Бюджет: "50-200 млн", "до 500 тысяч", "от 1 млн", "от 500 тыс до 2 млн"
     price_from, price_to = None, None
-    price_match = re.search(r"(\d+)\s*[-–—]\s*(\d+)\s*млн", clean)
-    if price_match:
-        price_from = int(price_match.group(1)) * 1_000_000
-        price_to = int(price_match.group(2)) * 1_000_000
+
+    def _to_rubles(amount: str, unit: str) -> int:
+        n = float(amount.replace(",", "."))
+        if "млн" in unit or "mil" in unit:
+            return int(n * 1_000_000)
+        if "тыс" in unit or "тысяч" in unit or "к" == unit.strip():
+            return int(n * 1_000)
+        return int(n)
+
+    _num = r"(\d+(?:[.,]\d+)?)"
+    _unit = r"(млн|тыс(?:яч)?)"
+    _sep = r"\s*[-–—]\s*"
+
+    # "500 тыс - 2 млн" — разные единицы
+    mixed_m = re.search(_num + r"\s*" + _unit + _sep + _num + r"\s*" + _unit, clean)
+    # "50-200 млн" — одна единица на оба числа
+    same_m = re.search(_num + _sep + _num + r"\s*" + _unit, clean)
+    # "от 50 до 200 млн" — одна единица на оба числа
+    span_m = re.search(r"от\s*" + _num + r"\s+до\s+" + _num + r"\s*" + _unit, clean)
+
+    if mixed_m:
+        price_from = _to_rubles(mixed_m.group(1), mixed_m.group(2))
+        price_to = _to_rubles(mixed_m.group(3), mixed_m.group(4))
+    elif same_m:
+        price_from = _to_rubles(same_m.group(1), same_m.group(3))
+        price_to = _to_rubles(same_m.group(2), same_m.group(3))
+    elif span_m:
+        price_from = _to_rubles(span_m.group(1), span_m.group(3))
+        price_to = _to_rubles(span_m.group(2), span_m.group(3))
+    else:
+        from_m = re.search(r"от\s+" + _num + r"\s*" + _unit, clean)
+        if from_m:
+            price_from = _to_rubles(from_m.group(1), from_m.group(2))
+        to_m = re.search(r"до\s+" + _num + r"\s*" + _unit, clean)
+        if to_m:
+            price_to = _to_rubles(to_m.group(1), to_m.group(2))
 
     months_map = {
         "января": "01", "февраля": "02", "марта": "03", "апреля": "04",
@@ -157,6 +213,7 @@ def _parse_criteria(text: str) -> TenderCriteria:
         require_advance=require_advance,
         require_staged_payment=require_staged,
         exclude_keywords=exclude_keywords,
+        regions=regions,
     )
 
 def _format_report(tender: dict, analysis: dict) -> str:
