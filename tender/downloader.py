@@ -13,7 +13,10 @@ def download_document(url: str, timeout: int = 60) -> Optional[bytes]:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, stream=True)
         resp.raise_for_status()
         ct = resp.headers.get("Content-Type", "")
-        if any(t in ct for t in ["pdf", "word", "octet-stream", "msword", "openxml"]):
+        cd = resp.headers.get("Content-Disposition", "")
+        if any(t in ct for t in ["pdf", "word", "octet-stream", "msword", "openxml", "download"]):
+            return resp.content
+        if any(cd.lower().endswith(ext) for ext in [".pdf", ".doc", ".docx", '"']):
             return resp.content
         return None
     except requests.RequestException as e:
@@ -35,6 +38,7 @@ def get_document_urls(tender_url: str) -> List[str]:
                 continue
             href_lower = href.lower()
             if (any(href_lower.endswith(ext) for ext in [".pdf", ".doc", ".docx"])
+                    or "filestore" in href_lower
                     or "file-download" in href_lower
                     or "filedownload" in href_lower):
                 if href.startswith("http"):
