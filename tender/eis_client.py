@@ -47,15 +47,13 @@ def search_tenders(criteria: TenderCriteria) -> List[dict]:
     params["submissionCloseDateFrom"] = date.today().strftime("%d.%m.%Y")
     if criteria.submission_deadline:
         params["submissionCloseDateTo"] = criteria.submission_deadline
-    extra_keywords = []
-    if criteria.require_advance:
-        extra_keywords.append("аванс")
-    if criteria.require_staged_payment:
-        extra_keywords.append("поэтапн")
+    # Регион добавляем в строку поиска — работает через полнотекстовый поиск ЕИС
+    # Аванс/поэтапную НЕ добавляем: эти слова в названиях тендеров не встречаются,
+    # условия оплаты раскрываются только в документации (проверяется в отчёте)
     if criteria.regions:
-        extra_keywords.extend(criteria.regions)
-    if extra_keywords:
-        params["searchString"] = criteria.query + " " + " ".join(extra_keywords)
+        region_str = " ".join(criteria.regions)
+        base = criteria.query.strip()
+        params["searchString"] = (base + " " + region_str).strip()
 
     try:
         resp = requests.get(BASE_URL, params=params, headers=HEADERS, timeout=30)

@@ -60,6 +60,13 @@ async def handle_criteria(message: Message, state: FSMContext):
         name = t["name"][:80] + ("..." if len(t["name"]) > 80 else "")
         lines.append(f"{i}. {name}\n   💰 {t['price']}  📅 {t['deadline']}\n")
     lines.append("Напиши номер тендера для анализа.")
+    if criteria.require_advance or criteria.require_staged_payment:
+        payment_filters = []
+        if criteria.require_advance:
+            payment_filters.append("аванс")
+        if criteria.require_staged_payment:
+            payment_filters.append("поэтапная оплата")
+        lines.append(f"\n⚠️ Фильтр по условиям оплаты ({', '.join(payment_filters)}) проверяется в отчёте — ЕИС не раскрывает это в заголовках.")
     await message.answer("\n".join(lines))
 
 @router.message(TenderStates.showing_results)
@@ -201,10 +208,22 @@ def _parse_criteria(text: str) -> TenderCriteria:
         deadline = f"{dm.group(1).zfill(2)}.{months_map[dm.group(2)]}.2026"
 
     require_advance = any(kw in clean for kw in ["аванс", "авансирован"])
-    require_staged = any(kw in clean for kw in ["поэтапн", "этапами", "поэтапная оплата"])
+    require_staged = any(kw in clean for kw in ["поэтапн", "этапн", "этапами"])
+
+    # Убираем из поискового запроса слова, которые уже стали фильтрами,
+    # чтобы не перегружать ЕИС и не получать ноль результатов
+    subject = clean
+    for stems, _ in _REGION_STEMS:
+        for stem in stems:
+            subject = re.sub(r'\w*' + re.escape(stem) + r'\w*', ' ', subject)
+    subject = re.sub(r'\b(аванс\w*|этапн\w*|поэтапн\w*)\b', ' ', subject)
+    subject = re.sub(r'\b(тендер\w*|закупк\w*|конкурс\w*|заявк\w*)\b', ' ', subject)
+    subject = re.sub(r'\b(оплат\w*|област\w*|регион\w*|бюджет\w*)\b', ' ', subject)
+    subject = re.sub(r'\b(по|в|и|с|для|из|все|любые|только|от|до)\b', ' ', subject)
+    subject = re.sub(r'\s+', ' ', subject).strip()
 
     return TenderCriteria(
-        query=clean[:150],
+        query=subject[:150],
         price_from=price_from,
         price_to=price_to,
         submission_deadline=deadline,
