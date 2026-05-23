@@ -85,15 +85,14 @@ async def handle_report_request(message: Message, state: FSMContext):
     tender = tenders[idx]
     await message.answer(f"Анализирую тендер №{idx + 1}...")
 
-    doc_bytes = None
+    doc_text = ""
     if tender.get("url"):
-        for doc_url in get_document_urls(tender["url"])[:3]:
+        for doc_url in get_document_urls(tender["url"])[:5]:
             doc_bytes = download_document(doc_url)
             if doc_bytes:
-                break
-    doc_text = ""
-    if doc_bytes:
-        doc_text = extract_text(doc_bytes, detect_format(doc_bytes))
+                doc_text = extract_text(doc_bytes, detect_format(doc_bytes))
+                if doc_text.strip():
+                    break
 
     result = analyze_tender(tender["name"], doc_text)
     await message.answer(_format_report(tender, result), parse_mode="Markdown")
