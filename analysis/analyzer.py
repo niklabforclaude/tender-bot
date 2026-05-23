@@ -18,14 +18,15 @@ SYSTEM_PROMPT = """Ты эксперт по государственным за�
   "requirements": ["лицензия 1", "СРО", "..."],
   "financial": {
     "nmck": "сумма контракта",
-    "advance": "да/нет",
+    "advance": "да/нет/не указано",
     "advance_pct": "процент аванса или null",
-    "payment_type": "единовременно|поэтапно|неизвестно",
+    "payment_type": "единовременно|поэтапно|не указано",
     "payment_stages": "описание этапов оплаты или null",
-    "security_pct": "процент обеспечения"
+    "security_pct": "процент обеспечения или не указано"
   }
 }
-Особое внимание: всегда явно указывай наличие аванса и тип оплаты (поэтапная или нет)."""
+Правила для поля advance: если в документации явно упоминается аванс или авансирование — "да". Если явно написано что аванс не предусмотрен — "нет". Если информация отсутствует — "не указано".
+Правила для advance_pct: указывай процент ТОЛЬКО если он явно написан в документе (например "аванс 30%"). Иначе null."""
 
 _DEFAULT = {"summary": "Документация не найдена.", "score": 0, "risks": [], "requirements": [], "financial": {}}
 
@@ -34,7 +35,7 @@ def analyze_tender(tender_name: str, document_text: str) -> Dict[str, Any]:
         return dict(_DEFAULT)
 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-    user_msg = f"Тендер: {tender_name}\n\nДокументация:\n{document_text[:15000]}"
+    user_msg = f"Тендер: {tender_name}\n\nДокументация:\n{document_text[:20000]}"
 
     try:
         resp = client.messages.create(

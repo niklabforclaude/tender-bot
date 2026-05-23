@@ -21,7 +21,7 @@ def _from_pdf(content: bytes) -> str:
                 p.extract_text() for p in pdf.pages[:30] if p.extract_text()
             )
     except Exception as e:
-        logger.error("PDF parse error: %s", e)
+        logger.debug("PDF parse error: %s", e)
         return ""
 
 def _from_docx(content: bytes) -> str:
@@ -29,5 +29,5 @@ def _from_docx(content: bytes) -> str:
         doc = Document(io.BytesIO(content))
         return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
     except Exception as e:
-        logger.error("DOCX parse error: %s", e)
+        logger.debug("DOCX parse error: %s", e)
         return ""

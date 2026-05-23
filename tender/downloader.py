@@ -34,7 +34,7 @@ def download_document(url: str, timeout: int = 60) -> Optional[Tuple[bytes, str]
             logger.debug("Skipping non-document file: %s", filename)
             return None
 
-        if ext or any(t in ct for t in ["pdf", "word", "msword", "openxml", "download"]):
+        if ext or any(t in ct for t in ["pdf", "msword", "wordprocessingml", "application/octet-stream", "application/download"]):
             return resp.content, filename
         return None
     except requests.RequestException as e:

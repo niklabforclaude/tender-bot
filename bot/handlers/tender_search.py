@@ -7,7 +7,8 @@ from aiogram.types import Message
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from tender.eis_client import search_tenders, TenderCriteria
+from tender.eis_client import TenderCriteria
+from tender.gosplan_client import search_tenders
 from tender.downloader import download_document, detect_format, get_document_urls
 from tender.parser import extract_text
 from analysis.analyzer import analyze_tender
@@ -47,6 +48,10 @@ async def handle_criteria(message: Message, state: FSMContext):
 
     tenders = _filter_active(tenders)
 
+    if (criteria.require_advance or criteria.require_staged_payment) and tenders:
+        await message.answer("Проверяю наличие аванса в документации, подожди...")
+        tenders = _scan_advance(tenders)
+
     if not tenders:
         await message.answer("Тендеры не найдены. Попробуй изменить критерии.")
         return
@@ -60,13 +65,6 @@ async def handle_criteria(message: Message, state: FSMContext):
         name = t["name"][:80] + ("..." if len(t["name"]) > 80 else "")
         lines.append(f"{i}. {name}\n   💰 {t['price']}  📅 {t['deadline']}\n")
     lines.append("Напиши номер тендера для анализа.")
-    if criteria.require_advance or criteria.require_staged_payment:
-        payment_filters = []
-        if criteria.require_advance:
-            payment_filters.append("аванс")
-        if criteria.require_staged_payment:
-            payment_filters.append("поэтапная оплата")
-        lines.append(f"\n⚠️ Фильтр по условиям оплаты ({', '.join(payment_filters)}) проверяется в отчёте — ЕИС не раскрывает это в заголовках.")
     await message.answer("\n".join(lines))
 
 @router.message(TenderStates.showing_results)
@@ -94,16 +92,58 @@ async def handle_report_request(message: Message, state: FSMContext):
 
     doc_text = ""
     if tender.get("url"):
-        for doc_url in get_document_urls(tender["url"])[:5]:
-            result = download_document(doc_url)
+        texts = []
+        for doc_url in get_document_urls(tender["url"])[:8]:
+            result = download_document(doc_url, timeout=15)
             if result:
                 doc_bytes, filename = result
-                doc_text = extract_text(doc_bytes, detect_format(doc_bytes, filename))
-                if doc_text.strip():
-                    break
+                text = extract_text(doc_bytes, detect_format(doc_bytes, filename))
+                if text.strip():
+                    texts.append(text)
+            if sum(len(t) for t in texts) >= 15000:
+                break
+        doc_text = "\n\n---\n\n".join(texts)[:20000]
 
     result = analyze_tender(tender["name"], doc_text)
-    await message.answer(_format_report(tender, result), parse_mode="Markdown")
+    report = _format_report(tender, result)
+    for chunk in _split_message(report):
+        await message.answer(chunk, parse_mode="Markdown")
+
+def _split_message(text: str, limit: int = 4000) -> List[str]:
+    if len(text) <= limit:
+        return [text]
+    chunks = []
+    while text:
+        if len(text) <= limit:
+            chunks.append(text)
+            break
+        split_at = text.rfind("\n", 0, limit)
+        if split_at == -1:
+            split_at = limit
+        chunks.append(text[:split_at])
+        text = text[split_at:].lstrip("\n")
+    return chunks
+
+def _scan_advance(tenders: List[dict]) -> List[dict]:
+    """Скачивает документы тендеров и оставляет только те, где упоминается аванс."""
+    result = []
+    for t in tenders:
+        if not t.get("url"):
+            continue
+        try:
+            doc_urls = get_document_urls(t["url"])[:5]
+            for doc_url in doc_urls:
+                res = download_document(doc_url)
+                if not res:
+                    continue
+                doc_bytes, filename = res
+                text = extract_text(doc_bytes, detect_format(doc_bytes, filename))
+                if "аванс" in text.lower():
+                    result.append(t)
+                    break
+        except Exception as e:
+            logger.debug("Advance scan error for %s: %s", t.get("id"), e)
+    return result
 
 def _filter_active(tenders: List[dict]) -> List[dict]:
     from datetime import date
